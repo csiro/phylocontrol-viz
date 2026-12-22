@@ -61,6 +61,18 @@ Each study group name must be unique and used in each of the file names within t
 
 Pass the path your data is located to the `dir_path` parameter in `phylocontrol.viz::run_app(dir_path  ="set path here", demo = FALSE)` or set variable in `app.R` and press 'Run App'.
 
-#### Files
+#### Exported files
+
+Exports from the app use these file name formats:
+
+- Phylogeny trait data: `{StudyGroup}_trait_data_{date}.csv`
+- Phylogeny tree: `{StudyGroup}_phylogeny_{date}.tre`
+- Combined phylogeny and heatmap image: `{StudyGroup}_phylogeny_target_{Genus}_{species}_{date}.png`
+- Occurrence map: `Species_occurrence_map_{species1}_and_{species2}.png`
+- MaxEnt map: `SDM_MaxEnt_map_{species}.png`
+- CLIMATCH map: `SDM_CLIMATCH_map_{species}.png`
+- Report distances: `PhyloControl_distances_target_{Genus}_{species}_{date}.csv`
+
+#### Input files
 
 Inputs for visualisation with the PhyloControl R Shiny application.

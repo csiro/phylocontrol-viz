@@ -1,6 +1,6 @@
 Package: phylocontrol.viz
 Title: PhyloControl
-Version: 1.0.2
+Version: 1.1.0
 Authors@R: 
     c(person("Lauren", "Stevens", , "Lauren.Stevens@csiro.au", role = c("aut", "cre")),
       person("Louise", "Ord", , "Louise.Ord@csiro.au", role = c("aut")),
@@ -18,13 +18,14 @@ Imports:
     dplyr,
     DT,
     ggplot2,
+    ggiraph,
     ggtree (>= 3.10.1),
     golem,
     htmltools,
     leaflet,
     leaflet.extras,
     leaflet.extras2,
-    plotly,
+    patchwork,
     rintrojs,
     rworldmap,
     scico,

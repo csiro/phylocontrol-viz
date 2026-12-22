@@ -161,7 +161,7 @@ By contributing to this project, you agree to abide by its terms.
 ## About
 
 This package was made using `{golem}` and you are reading about version
-1.0.2.
+1.1.0.
 
 This README was compiled on:
 

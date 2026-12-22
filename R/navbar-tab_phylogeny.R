@@ -85,9 +85,10 @@ navbar_tab_phylogeny <- function(input,output,session,species_vec) {
                                  shiny::icon('fas fa-magnifying-glass'), ' zoom on area selected <br>',
                                  shiny::icon('fas fa-square-plus'), ' zoom in <br>',
                                  shiny::icon('fas fa-square-minus'), ' zoom out <br>',
-                                 shiny::icon('fas fa-house-chimney'), ' reset axes <br>',
-                                 shiny::icon('fas fa-camera'), ' download plot as png <br><br>
-                                           - `Reset` to go back to the orignal rooted tree.'),
+                                 shiny::icon('fas fa-house-chimney'), ' reset axes <br><br>
+                                 Use `Phylogeny image (.png)` in Export to download one image
+                                 with the tree and selected heatmaps. <br><br>
+                                 - `Reset` to go back to the original rooted tree.'),
                 size = 'm'),
             div(id='layout_options',
                 h6('Layout'),
@@ -114,7 +115,11 @@ navbar_tab_phylogeny <- function(input,output,session,species_vec) {
                                              label   = 'Add support values',
                                              shape   = 'curve',
                                              bigger  = F,
-                                             value   = F)
+                                             value   = F),
+                shiny::sliderInput(inputId = 'tree_spacing',
+                                   label = 'Vertical tree spacing',
+                                   min = 0.5, max = 5, value = 1,
+                                   step = 0.25, post = '×')
             ) |>
               shinyhelper::helper(
                 title = 'Phylogeny Layout Options',
@@ -175,7 +180,10 @@ navbar_tab_phylogeny <- function(input,output,session,species_vec) {
                                         label = 'Data (.csv)'),
                   shiny::downloadButton(outputId = 'exportTree',
                                         width='100%',
-                                        label = 'Tree (.tre)'))
+                                        label = 'Tree (.tre)'),
+                  shiny::downloadButton(outputId = 'exportPhylogenyImage',
+                                        width='100%',
+                                        label = 'Phylogeny image (.png)'))
             ) |>
               shinyhelper::helper(
                 title = 'Export options',

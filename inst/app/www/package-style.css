@@ -5,7 +5,6 @@
 //  DT (datatables),
 //  katex,
 //  shinyWidgets,
-//  plotly,
 //  shinyjs,
 //  shinybusy
 //
@@ -117,20 +116,6 @@
     background: white !important;
     box-shadow: 0;
     border-radius: 5px;
-}
-
-/*~~~~~~~~~~~//
-   Plotly
-//~~~~~~~~~~~*/
-
-/* Mpdebar tooltip top arrow */
-.modebar-btn:before {
-    border-bottom-color: #004B87 !important;
-}
-
-/* Modebar tooltip body */
-.modebar-btn:after {
-  background: #004B87 !important;
 }
 
 /*~~~~~~~~~~~//
