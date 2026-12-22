@@ -32,8 +32,7 @@ navbar_tab_home <- function(input,output,session) {
           br(),
           HTML(paste0(
             "<p style='font-size: 14px; text-align: left;'>",
-            "This package was made using <code>{golem}</code> and you are running PhyloControl version ",
-            as.character(golem::pkg_version()),
+            "This package was made using <code>{golem}</code> and you are running PhyloControl version 1.1.0",
             ".",
             "</p>",
             "<br/>"
@@ -132,8 +131,7 @@ navbar_tab_home <- function(input,output,session) {
           "H. Wickham. ggplot2: Elegant Graphics for Data Analysis. Springer-
           Verlag New York, 2016.",
           br(),br(),
-          "C. Sievert. Interactive Web-Based Data Visualization with R, plotly,
-          and shiny. Chapman and Hall/CRC Florida, 2020.",
+          "D. Gohel. ggiraph: Make 'ggplot2' Graphics Interactive. R package.",
           br(),br(),
           "G. Yu, D. Smith, H. Zhu, Y. Guan, T.T. Lam. ggtree: an R package
           for visualization and annotation of phylogenetic trees with their covariates

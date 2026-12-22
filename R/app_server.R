@@ -195,7 +195,6 @@ app_server <- function(input, output, session) {
     traits        = NULL,   # selected traits for heatmap
     plotHeight    = NULL,   # dynamic height based on # of species in tree
     first_click   = TRUE,   # don't delete previous trace (root node) when first click nodes
-    numCurves     = NULL,   # number of curves in plotly plot - needed for support values
     Nodes         = 0,      # current node
     numNodes      = 0,      # node to start on (internal node)
     totNodes      = 0,      # total nodes internal & tip
@@ -328,9 +327,14 @@ app_server <- function(input, output, session) {
     req(plotHeight <- vals$plotHeight)
     if (!is.null(plotHeight)) {
       print('render plot - height reactive')
-      plotly::plotlyOutput('ggtree',
-                           height = paste0(plotHeight,'px'),
-                           width='100%')
+      spacing <- input$tree_spacing
+      if (is.null(spacing) || is.na(spacing)) spacing <- 1
+      spacing <- max(0.5, spacing)
+      plot_height <- round(plotHeight * spacing)
+      div(style = paste0('width:100%;height:', plot_height, 'px;'),
+          ggiraph::girafeOutput('ggtree_panel_1',
+                                height = paste0(plot_height, 'px'),
+                                width = '100%'))
     }
   })
 
@@ -559,17 +563,6 @@ app_server <- function(input, output, session) {
     # add tip text and points to tree and target point in fuchsia
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     tree_plot <- tree_plot +
-      ggplot2::geom_text(data=tree_plot$data[tree_plot$data$isTip,],
-                         mapping = ggplot2::aes(x,y,label=paste0("  ",label)),
-                         size=3,
-                         hjust='inward',
-                         vjust='bottom') +
-      ggplot2::geom_text(data=tree_plot$data[tree_plot$data$label==target,],
-                         mapping = ggplot2::aes(x,y,label=paste0("  ",label),fontface = "bold"),
-                         size=3,
-                         color=mid_fuchsia,
-                         hjust='inward',
-                         vjust='bottom') +
       ggplot2::geom_point(data=tree_plot$data[tree_plot$data$isTip,],
                           mapping = ggplot2::aes(x = x, y = y, #label = label,
                                                  text=sprintf("Species: %s<br>Node: %s<br>Parent: %s",
@@ -619,6 +612,12 @@ app_server <- function(input, output, session) {
           text_col <- "#1E22AA"
         }
         if (is_offspring$is_os[os]==0) {
+          collapsed_label_gap_multiplier <- if (isTRUE(brLength)) 1.5 else 1
+          collapsed_max_x <- max(tree_plot$data$x, na.rm = TRUE)
+          collapsed_label_gap <- max(
+            abs(collapsed_max_x) * 0.02 * collapsed_label_gap_multiplier,
+            0.001 * collapsed_label_gap_multiplier
+          )
           tree_plot <- tree_plot +
             # geom_point(data=tree_plot$data[tree_plot$data$node==node,],
             #            ggplot2::aes(x=x, y=y),
@@ -627,15 +626,13 @@ app_server <- function(input, output, session) {
             #            color='#007377') +
             ggplot2::geom_text(#data=new_data,
               data=tree_plot$data[tree_plot$data$node==is_offspring$node[os],],
-              # ggplot2::aes(x=(`x`+.03),y=`y`,
-              ggplot2::aes(x=`x`,y=`y`,
-                           label=HTML(paste0("<b>   ",
-                                             `os_count`,
-                                             "</b>"))),
+              ggplot2::aes(x = x + collapsed_label_gap, y = y,
+                           label = os_count),
               size=3,
               colour = text_col,
-              hjust='inward',
-              vjust='bottom')
+              fontface = 'bold',
+              hjust=0,
+              vjust=0.5)
         } # if check
       } # for os
     } # if >0
@@ -659,16 +656,20 @@ app_server <- function(input, output, session) {
           ggplot2::scale_color_continuous(#low='#e3aeea',high='#6D2077',
                                           #low='#72f7cd',high='#004d35',
                                           low='grey85',high='grey30',
-                                          na.value='transparent') +
+                                          na.value='transparent',
+                                          name='Branch support',
+                                          guide=ggplot2::guide_colorbar(
+                                            direction='vertical',
+                                            barwidth=grid::unit(0.45, 'cm'),
+                                            barheight=grid::unit(2.5, 'cm')
+                                          )) +
           # ggplot2::scale_size_continuous(range = c(0, 1)) +
-          ggplot2::theme(legend.position="none")
+          ggplot2::theme(legend.position="none",
+                         legend.title=ggplot2::element_text(size=10),
+                         legend.text=ggplot2::element_text(size=9))
 
-        # change the order of plotting support values layers
-        # ow they show up over the geom_points etc
-        # default 8 layers before adding support values
-        tree_plot$layers <- c(tree_plot$layers[1:4],
-                              tree_plot$layers[9:10],
-                              tree_plot$layers[5:8])
+        # Interactive node hit targets are added after the support-colored
+        # branches in the rendering reactive below.
       } else{
         shiny::showNotification(ui = "No Branch Support Value Available.",
                                 duration = 30,
@@ -823,12 +824,7 @@ app_server <- function(input, output, session) {
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   ## Click event for node ----
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  click_data <- shiny::reactive({
-    print('click reactive')
-    click_event <- plotly::event_data("plotly_click",
-                                      source = 'ggtree')
-    click_event
-  })
+  click_data <- shiny::reactive(input$ggtree_panel_1_selected)
 
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   ## Country lists by Species ----
@@ -1060,94 +1056,19 @@ app_server <- function(input, output, session) {
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   observeEvent(click_data(),{
     print('click event - phylogeny tab')
-    click <- click_data()
-    # print(click)
-    isolate(brValue <- input$branchValue)
-    isolate(numCurves <- vals$numCurves)
-    # Tree
+    selected_id <- click_data()
+    req(length(selected_id) > 0)
     req(tree <- ggTree())
-    # brLength <- input$brLength
-    first_click <- vals$first_click
-    myOG     <- vals$myOG
-    Nodes    <- vals$Nodes
-    numNodes <- vals$numNodes
-
-    # curveNumbers shift to a large value when support values are added
-    if (brValue) {
-      curve_shift <- (numCurves - 8)
-    } else {
-      curve_shift <- 0
-    }
-
-    # act only on tree - the tree and nodes are in layer/curve < 10
-    if (click$curveNumber <= (curve_shift+10)) {
-
-      n_val <- tree$data[tree$data$x == click$x &
-                           tree$data$y == click$y,]
-      n_val <- n_val[!is.na(n_val$parent),]
-
-      # diff curve number for diff points: tips (4&5) vs internal(6/7/8)
-      if (click$curveNumber > (curve_shift+3)) { # not the lines of the tree
-        if (click$curveNumber == (curve_shift+6) |
-            click$curveNumber == (curve_shift+7) |
-            click$curveNumber == (curve_shift+8)) {
-          # For internal nodes
-          new_node <- n_val$node
-        } else if (click$curveNumber == (curve_shift+4) |
-                   click$curveNumber == (curve_shift+5)) {
-          # For Tip nodes
-          new_node <- n_val$parent
-        }
-
-        # keep track of selected node
-        vals$Nodes <- new_node
-        Nodes <- new_node
-
-        shinyjs::enable('reroot') # enable reroot button
-        shinyjs::enable('collapse') # enable reroot button
-
-        # delete previous node position if not the first click
-        if (!first_click) {
-          plotly::plotlyProxy("ggtree", session) |>
-            plotly::plotlyProxyInvoke('deleteTraces',list(as.integer(-1)))
-        }
-        # update first click - so that when plotproxy removes previous trace it
-        # doesn't remove the root node in the first click
-        if (myOG != Nodes) {
-          vals$first_click <- FALSE
-        } else {
-          vals$first_click <- TRUE
-        }
-        # update selected node position
-        if (Nodes!=numNodes) {
-          # print('proxy')
-          plotly::plotlyProxy("ggtree", session) |>
-            plotly::plotlyProxyInvoke("addTraces",
-                                      list(
-                                        x = rep(n_val$x,2),
-                                        y = rep(n_val$y,2),
-                                        type = 'scatter',
-                                        mode = 'markers',
-                                        name = 'Selected Node',
-                                        # text = 'New Node to Root to',
-                                        hoverinfo = 'text',
-                                        text = paste('Root Node: ',
-                                                     n_val$node,
-                                                     '<br>Parent:',
-                                                     n_val$parent,
-                                                     '</br>'),
-                                        marker = list(size = 10,
-                                                      symbol = 'star-diamond-dot',
-                                                      color = cblues[2],
-                                                      line = list(color = cblues[2],
-                                                                  width = 2))
-                                      ) # list
-            ) # add trace
-        } # nodes
-
-      } # curve >1
-    } # curve <=10
-
+    selected_node <- suppressWarnings(as.numeric(selected_id[[length(selected_id)]]))
+    req(!is.na(selected_node))
+    n_val <- tree$data[tree$data$node == selected_node, , drop = FALSE]
+    req(nrow(n_val) == 1)
+    new_node <- if (isTRUE(n_val$isTip)) n_val$parent else n_val$node
+    req(!is.na(new_node))
+    vals$Nodes <- new_node
+    vals$first_click <- identical(as.numeric(new_node), as.numeric(vals$myOG))
+    shinyjs::enable('reroot')
+    shinyjs::enable('collapse')
   }) # end: obs click event
 
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1226,11 +1147,6 @@ app_server <- function(input, output, session) {
     vals$myOG <- vals$numNodes
     vals$Nodes <- vals$numNodes
 
-    if (!vals$first_click) {
-      plotly::plotlyProxy("ggtree", session) |>
-        plotly::plotlyProxyInvoke('deleteTraces',list(as.integer(-1)))
-    }
-
     vals$first_click <- TRUE
 
     # species <- as.numeric(input$species)
@@ -1249,77 +1165,36 @@ app_server <- function(input, output, session) {
   })
 
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  ## Enable update if highlight is changed ----
+  ## Track pending heatmap settings ----
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  observeEvent(input$highlight,{
-    print('observe highlight - phylogeny tab')
-    (highlight <- input$highlight)
-    if (highlight!=vals$highlight) {
-      if (!is.null(vals$traits)) {
-        shinyjs::enable('update')
-      }
-    } else {
-      if (identical(vals$traits,input$traits)) {
-        shinyjs::disable('update')
-      }
-    }
-  })
-
-  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  ## Enable update if show_legend is changed ----
-  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  observeEvent(input$show_legend,{
-    print('observe show_legend - phylogeny tab')
-    (show_legend <- input$show_legend)
-    if (show_legend!=vals$show_legend) {
-      if (!is.null(vals$traits)) {
-        shinyjs::enable('update')
-      }
-    } else {
-      if (identical(vals$traits,input$traits)) {
-        shinyjs::disable('update')
-      }
-    }
-  })
-
-  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  ## Enable update if trait options are changed ----
-  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  observeEvent(input$traits,{
-    print('observe traits - phylogeny tab')
+  observe({
     traits <- input$traits
-    if (!identical(vals$traits,traits)) {
+    pending <- !identical(vals$traits, traits) ||
+      !identical(vals$highlight, isTRUE(input$highlight)) ||
+      !identical(vals$show_legend, isTRUE(input$show_legend))
+    if (pending) {
       shinyjs::enable('update')
     } else {
       shinyjs::disable('update')
     }
-    if (is.null(traits)) {
+    if (length(traits) == 0L) {
       shinyjs::disable('show_legend')
       shinyjs::disable('highlight')
     } else {
       shinyjs::enable('show_legend')
       shinyjs::enable('highlight')
     }
-  },ignoreNULL = F,ignoreInit = T)
+  })
 
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   ## Switch for adding heatmap to phylogeny ----
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   observeEvent(input$update,{
     print('update heatmap - phylogeny tab')
-    if (!identical(vals$traits,input$traits)) {
-      vals$heatmap <- T
-    }
-    if (is.null(input$traits)) {
-      vals$heatmap <- F
-    }
+    vals$heatmap <- length(input$traits) > 0L
     vals$traits <- input$traits
-    if (input$highlight!=vals$highlight) {
-      vals$highlight <- input$highlight
-    }
-    if (input$show_legend!=vals$show_legend) {
-      vals$show_legend <- input$show_legend
-    }
+    vals$highlight <- isTRUE(input$highlight)
+    vals$show_legend <- isTRUE(input$show_legend)
     shinyjs::disable('update')
   })
 
@@ -1518,486 +1393,288 @@ app_server <- function(input, output, session) {
   # })
 
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  ## GGTREE plot to plotly for interactivity ----
-  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  output$ggtree <- plotly::renderPlotly({
-
-    ladderize <- input$ladderize
-    brLength  <- input$brLength
+  ## GGTREE panels with ggiraph interactivity ----
+  # Each panel uses the same y scale so every heatmap row stays aligned to its
+  # species tip in the tree.
+  phylogeny_ggplots <- shiny::reactive({
     req(target <- vals$targetSpecies)
-    trait_vals <- vals$traits
-    trait_data <- traitData()
-    isolate(myOG <- vals$myOG)
-    (highlight <- vals$highlight)
-    (show_legend <- vals$show_legend)
-    collapsed_nodes <- vals$collapsed_nodes
-    vals_mytree <- vals$mytree
-    plotHeight <- vals$plotHeight
-
-    print('plot ggtree')
-
-    # name for png to save
-    save_png <- paste0("Target_",gsub(' ','_',tolower(target)),
-                       "_phylogeny_", Sys.Date())
-
-    #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # Tree
-    #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-    # get static tree from reactive
     tree_plot <- ggTree()
+    req(!is.null(tree_plot))
 
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # Interactive Tree
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # make the phylogeny fit in the window
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    max_x <- max(tree_plot$data$x[!is.na(tree_plot$data$x)])
-    if (!brLength) {
-      # phylogeny
-      xrange <- c(-0.01,max_x+
-                    nchar(tree_plot$data[grep(max_x,tree_plot$data$x),]$label)/200)
-      # max(nchar(tree_plot$data$label))/200)
-    } else {
-      # cladogram
-      xrange <- c(-0.2,RoundUp(max_x,#10))
-                               max(nchar(tree_plot$data$label[!is.na(tree_plot$data$label)]))))
+    tips <- tree_plot$data[tree_plot$data$isTip, , drop = FALSE]
+    req(nrow(tips) > 0)
+    # Collapsed clades can sit below the lowest remaining tip. Include every
+    # visible node when setting the shared tree and heatmap limits.
+    visible_nodes <- is.finite(tree_plot$data$x) & is.finite(tree_plot$data$y)
+    req(any(visible_nodes))
+    y_limits <- range(tree_plot$data$y[visible_nodes]) + c(-0.5, 0.5)
+    max_x <- max(tree_plot$data$x, na.rm = TRUE)
+    x_span <- diff(range(tree_plot$data$x, na.rm = TRUE))
+    if (!is.finite(x_span) || x_span <= 0) x_span <- max(abs(max_x), 1)
+    max_chars <- max(nchar(as.character(tips$label)), na.rm = TRUE)
+    cladogram_gap_multiplier <- if (isTRUE(input$brLength)) 1.5 else 1
+    label_gap <- max(abs(max_x) * 0.02 * cladogram_gap_multiplier,
+                     0.001 * cladogram_gap_multiplier)
+    n_heatmaps <- if (isTRUE(vals$heatmap)) length(vals$traits) else 0L
+    n_heatmaps <- min(n_heatmaps, 4L)
+    heatmap_fraction <- 0.14
+    main_fraction <- 1 - n_heatmaps * heatmap_fraction
+    container_width <- session$clientData$output_ggtree_plot_width
+    if (length(container_width) != 1L || !is.finite(container_width) || container_width <= 0) {
+      container_width <- 1200
     }
-    m_margin <- list(t = 80) # gives mode bar space
+    tree_panel_width <- max(1, container_width * main_fraction)
+    label_font_size <- 3.2
+    label_char_width_px <- label_font_size * 96 / 25.4 * 0.55
+    # Leave extra room for long cladogram labels and collected legends.
+    label_width <- cladogram_gap_multiplier * max_chars * label_char_width_px * x_span /
+      tree_panel_width
+    x_limits <- c(min(tree_plot$data$x, na.rm = TRUE) - label_gap,
+                  max_x + label_gap + label_width + x_span * 0.01)
 
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # convert ggplot to plotly - note need generic gp_# name so can combine later
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    gp_1 <- plotly::ggplotly(tree_plot,tooltip = 'text') |>
-      plotly::layout(margin=m_margin,
-                     xaxis=list(
-                       fixedrange = T, # keep x range same and only allow movement in y
-                       autorange=F,
-                       range=xrange)
-      ) |>
-      plotly::style(textposition = "right") |>
-      plotly::event_register('plotly_click')
+    non_target_tips <- tips[!is.na(tips$label) & tips$label != target, , drop = FALSE]
+    target_tip <- tips[!is.na(tips$label) & tips$label == target, , drop = FALSE]
+    tree_plot <- tree_plot +
+      ggplot2::geom_text(
+        data = non_target_tips,
+        mapping = ggplot2::aes(x = x + label_gap, y = y, label = label),
+        size = label_font_size, hjust = 0, vjust = 0.5
+      ) +
+      ggplot2::geom_text(
+        data = target_tip,
+        mapping = ggplot2::aes(x = x + label_gap, y = y, label = label),
+        size = label_font_size, hjust = 0, vjust = 0.5,
+        colour = mid_fuchsia, fontface = 'bold'
+      )
 
-    vals$numCurves <- length(gp_1$x$data)
+    node_data <- tree_plot$data[!is.na(tree_plot$data$parent), , drop = FALSE]
+    node_data$node_tooltip <- ifelse(
+      node_data$isTip,
+      paste0('Species: ', node_data$label, '<br>Node: ', node_data$node,
+             '<br>Parent: ', node_data$parent),
+      paste0('Node: ', node_data$node, '<br>Parent: ', node_data$parent,
+             '<br>Support Value: ', node_data$label)
+    )
+    tree_plot <- tree_plot +
+      ggiraph::geom_point_interactive(
+        data = node_data,
+        mapping = ggplot2::aes(x = x, y = y, data_id = as.character(node),
+                               tooltip = node_tooltip),
+        shape = 21, colour = '#007377', fill = 'white',
+        size = 2.5, stroke = 1, alpha = 0.01
+      ) +
+      ggplot2::coord_cartesian(xlim = x_limits, ylim = y_limits,
+                               expand = FALSE, clip = 'off') +
+      ggplot2::scale_y_continuous(expand = c(0, 0)) +
+      ggplot2::theme(plot.margin = ggplot2::margin(23, 4, 12, 4),
+                     axis.title = ggplot2::element_blank(),
+                     axis.text = ggplot2::element_blank(),
+                     axis.ticks = ggplot2::element_blank())
 
-    #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # Heatmaps
-    #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    selected <- tree_plot$data[tree_plot$data$node == vals$Nodes, , drop = FALSE]
+    if (nrow(selected) == 1 && !isTRUE(vals$first_click)) {
+      tree_plot <- tree_plot + ggplot2::geom_point(
+        data = selected, mapping = ggplot2::aes(x = x, y = y),
+        shape = 23, size = 3.5, fill = cblues[2], colour = cblues[2]
+      )
+    }
 
-    # add traits to tree data
-    tree_plot$data <- dplyr::left_join(tree_plot$data,trait_data,
-                                       by = c('label'='Species'))
+    heatmap_plots <- tryCatch({
+      plots <- list()
+      trait_vals <- vals$traits
+      trait_data <- traitData()
+      show_legend <- isTRUE(vals$show_legend)
+      highlight <- isTRUE(vals$highlight)
+      collapsed_nodes <- vals$collapsed_nodes
 
-    # find target traits
-    target_traits <- tree_plot$data[tree_plot$data$label==target,]
-    # use only tip data
-    tree_plot_data <- tree_plot$data[tree_plot$data$isTip,]
+      if (isTRUE(vals$heatmap) && length(trait_vals) > 0) {
+        joined_tips <- dplyr::left_join(
+          tips, trait_data, by = c('label' = 'Species')
+        )
+        trait_order <- sort(unlist(lapply(
+          joined_tips[, trait_vals, drop = FALSE], typeof
+        )))
+        trait_names <- names(trait_order)
 
-    # keep track of plots with continuous legends
-    legend_continuous <- 0
-
-    # loop over traits when heatmap is added
-    if (vals$heatmap) {
-      if (!is.null(trait_vals)) {
-
-        # order traits by discrete, continuous type ! important for legends !
-        trait_order <- sort((unlist(lapply(tree_plot_data[,trait_vals],typeof))))
-        num_discrete   <- sum(trait_order=='character')
-        num_continuous <- sum(trait_order!='character')
-
-        sum_len_cat <- 0
-        discrete_legend_rows <- 0
-        # pos_legd    <- 0
-        for (trait in names(trait_order)) {
-          indx <- grep(trait,names(trait_order))
-
-          if (typeof(tree_plot_data[[trait]])=='character') {
-            num_unq_traits <- length(unique(tree_plot_data[[trait]]))
-            # print(num_unq_traits)
-            # pos_legd <- pos_legd + 0.12 - ((6-min(num_unq_traits,6))/100)
-            # print(pos_legd)
-          }
-
-          # flag for discrete or continuous scale and limit discrete category
-          # group traits that have more than 5 category
-          if (typeof(tree_plot_data[[trait]])=='character') {
-            discrete  <- TRUE
-            len_cat   <- length(unique(tree_plot_data[[trait]]))
-            num_cat       <- tree_plot_data |> dplyr::count(tree_plot_data[[trait]])
-            num_cat_order <- num_cat[order(num_cat$n,decreasing = T),]
-            if (len_cat>5) {
-              shiny::showNotification(ui = paste0('Warning: Number of category for ',
-                                                  trait,' exceeds 5.',
-                                                  'This means those >5 will be bundled
-                                             into one colour/category.'),
-                                      duration = 30,closeButton = T,type = 'warning')
-              tree_plot_data[tree_plot_data[[trait]] %in%
-                               num_cat_order[5:nrow(num_cat_order),][[1]],][[trait]] <- paste0('Others (',trait,')')
-            }
-          } else {
-            discrete <- FALSE
-          }
-
-          # add false row so that I can add mock heading for the legend
-          if (typeof(tree_plot_data[[trait]])=='character') {
-            tree_plot_data2 <- rbind(tree_plot_data,
-                                     c(rep(NA,as.numeric(grep('angle',names(tree_plot_data)))),
-                                       # names(tree_plot_data)[(grep('angle',names(tree_plot_data))+1):length(names(tree_plot_data))],'.')))
-                                       unlist(lapply(names(tree_plot_data)[(grep('angle',names(tree_plot_data))+1):length(names(tree_plot_data))],
-                                                     function(x) ifelse(typeof(tree_plot_data[[x]])=='character',paste0('<b> ',x,'</b>'),
-                                                                        NA)))))
-            tree_plot_data2$y <- as.numeric(tree_plot_data2$y)
-          } else {
-            tree_plot_data2 <- tree_plot_data
-          }
-
-          # handle collapsed nodes
+        for (i in seq_along(trait_names)) {
+          trait <- trait_names[i]
+          joined_tree <- dplyr::left_join(
+            tree_plot$data, trait_data, by = c('label' = 'Species')
+          )
+          hm_data <- joined_tree[joined_tree$isTip, , drop = FALSE]
           if (!is.null(collapsed_nodes)) {
-            cn <- collapsed_nodes[!duplicated(collapsed_nodes)]
-            if (length(cn)>0) {
-              cn_data <- tree_plot$data[tree_plot$data$node %in% cn,]
-              cn_data$label   <- cn_data$os_count
-              tree_plot_data2 <- rbind(tree_plot_data2,cn_data)
+            collapsed_data <- joined_tree[
+              joined_tree$node %in% unique(collapsed_nodes), , drop = FALSE
+            ]
+            if (nrow(collapsed_data) > 0) {
+              collapsed_data$label <- collapsed_data$os_count
+              collapsed_data[[trait]] <- NA
+              hm_data <- dplyr::bind_rows(hm_data, collapsed_data)
             }
           }
+          target_traits <- hm_data[hm_data$label == target, , drop = FALSE]
+          discrete <- is.character(hm_data[[trait]])
 
-          # create a heatmap using geom_tile in ggplot2
-          ggplt <- ggplot2::ggplot(tree_plot_data2,
-                                   ggplot2::aes(y = `y`,
-                                                x = 1,
-                                                text=paste('</br>',`trait`,': ',.data[[`trait`]],
-                                                           '</br>Species: ',`label`),
-                                                fill = .data[[trait]])) +
-            ggplot2::geom_tile() +
-            ggplot2::theme_minimal()+
-            ggplot2::xlab(paste0(`trait`)) +
-            ggplot2::ylab("")
-
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          # add diff colours scales for discrete and continuous with/out legend
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
           if (discrete) {
-
-            len_cat  <- length(unique(tree_plot_data[[trait]]))
-            category <- sort(unique(tree_plot_data2[[trait]]))
-            if (show_legend) {
-              discrete_legend_rows <- discrete_legend_rows + len_cat + 1
+            category_counts <- sort(table(hm_data[[trait]]), decreasing = TRUE)
+            if (length(category_counts) > 5) {
+              too_many <- names(category_counts)[5:length(category_counts)]
+              hm_data[[trait]][hm_data[[trait]] %in% too_many] <- paste0('Others (', trait, ')')
+              shiny::showNotification(
+                paste0('Warning: Number of category for ', trait,
+                       ' exceeds 5. Categories beyond the first four are grouped.'),
+                duration = 30, closeButton = TRUE, type = 'warning'
+              )
             }
-
-            # for highlight scale
-            if (nrow(num_cat_order)>5) {
-              if (target_traits[[trait]][[1]] %in% num_cat_order[5:nrow(num_cat_order),][[1]]) {
-                ntrait   <- grep('Others',category)
-              } else {
-                ntrait   <- grep(target_traits[[trait]][[1]],category)
+            category <- sort(unique(hm_data[[trait]]))
+            if (highlight) {
+              vals_for_fill <- rep('#D9D9D9', length(category))
+              target_value <- target_traits[[trait]][[1]]
+              if (!is.na(target_value) && target_value %in% names(category_counts) &&
+                  length(category_counts) > 5 && target_value %in% too_many) {
+                target_value <- paste0('Others (', trait, ')')
               }
+              vals_for_fill[match(target_value, category)] <- highlight_col
+            } else if (show_legend) {
+              palette_start <- 1 + (i - 1) * 5
+              vals_for_fill <- rep(
+                pal_5sec[palette_start:min(palette_start + 4, length(pal_5sec))],
+                length.out = length(category)
+              )
             } else {
-              ntrait   <- grep(target_traits[[trait]][[1]],category)
+              vals_for_fill <- rep(pal_5sec, length.out = length(category))
             }
-          }
-          if (!show_legend) {
-            if (discrete) {
-              if (highlight) {
-                col_discrete <- rep('#D9D9D9',len_cat)
-                col_vec      <- c('white',col_discrete)
-                col_vec[ntrait] <- highlight_col
-                ggplt <- ggplt +
-                  ggplot2::scale_fill_manual(breaks = category,
-                                             values = col_vec,
-                                             na.value = 'white',
-                                             #na.translate = F,
-                                             name   = trait)
-              } else { # highlight
-                col_vec <- c('white',pal_5sec)
-                # unname(cbf_2))
-                ggplt <- ggplt +
-                  ggplot2::scale_fill_manual(breaks = category,
-                                             values = col_vec,
-                                             na.value = 'white',
-                                             #na.translate = F,
-                                             name   = trait)
-              } # highlight
-            } else { # discrete
-              ggplt <- ggplt +
-                scico::scale_fill_scico(palette = heatmap_pals[1],
-                                        begin   = begin_pal,
-                                        end     = end_pal,
-                                        na.value = 'white',
-                                        direction = unname(dir_pal[trait]))
-            } # discrete
-          } else { # show_legend
-            if (discrete) {
-              if (highlight) {
-                col_discrete <- rep('#D9D9D9',len_cat)
-                col_vec      <- c('white',col_discrete)
-                col_vec[ntrait] <- highlight_col
-                ggplt <- ggplt +
-                  ggplot2::scale_fill_manual(breaks = category,
-                                             values = col_vec,
-                                             na.value = 'white',
-                                             #na.translate = F,
-                                             name   = trait)
-              } else { # highlight
-                col_vec <- c('white',
-                             pal_5sec[(1+(indx-1)*5):(5+(indx-1)*5)])
-                sum_len_cat <- sum_len_cat + len_cat
-                ggplt <- ggplt +
-                  ggplot2::scale_fill_manual(breaks = category,
-                                             values = col_vec,
-                                             na.value = 'white',
-                                             #na.translate = F,
-                                             name   = trait)
-              }# highlight
-            } else {# discrete
-              if (heatmap_pals[indx]=='bilbao') {
-                spal <- -1 # to reverse the bilbao scale so red is first
-              } else {
-                spal <-  1 # all other palettes in correct direction
-              }
-              ggplt <- ggplt +
-                scico::scale_fill_scico(palette = heatmap_pals[indx],
-                                        begin   = begin_pal,
-                                        end     = end_pal,
-                                        na.value = 'white',
-                                        direction = unname(dir_pal[trait])*spal)
-            } # discrete
-          } # show_legend
-
-          if (!show_legend) {
-            ggplt <- ggplt +
-              ggplot2::theme(legend.position = "none")
-          }
-
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          # add box around target species
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          ggplt <- ggplt +
-            ggplot2::annotate("rect",
-                              xmin=c(0.5),
-                              xmax=c(1.5),
-                              ymin=c(target_traits$y-0.5),
-                              ymax=c(target_traits$y+0.5),
-                              colour=mid_fuchsia,
-                              fill='transparent',
-                              name='target',
-                              text=paste('</br>',trait,': ',target_traits[[trait]][[1]],
-                                         '</br>Species: ',target_traits$label),
-                              size=.5)
-
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          # Interactive: convert to plotly
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          ggpltly <- plotly::ggplotly(ggplt,
-                                      # legendgroup=grep(trait,names(trait_order))+1,
-                                      tooltip = c("text")) |>
-            plotly::layout(showlegend = show_legend,
-                           legend = list(itemdoubleclick = FALSE,
-                                         itemclick=FALSE),
-                           # traceorder='grouped'),
-                           dragmode='pan',
-                           margin=m_margin,
-                           xaxis = list(side ="top",
-                                        fixedrange = T,
-                                        showgrid = FALSE,
-                                        zeroline = FALSE,
-                                        showline = FALSE,
-                                        showticklabels = FALSE),
-                           yaxis = list(showgrid = FALSE,
-                                        zeroline = FALSE,
-                                        showline = FALSE,
-                                        showticklabels = FALSE))
-
-
-          #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          # Combine
-          #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          # Remove NA from legend when nodes are collapsed
-          # https://stackoverflow.com/questions/74127491/hiding-fill-na-from-a-ggplotly-legend
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          # for (i in seq_along(ggpltly$x$data)) {
-          #   if (length(ggpltly$x$data[[i]]$legendgroup)>0) {
-          #     if(ggpltly$x$data[[i]]$legendgroup =="NA" |
-          #        ggpltly$x$data[[i]]$legendgroup =="") {
-          #       ggpltly$x$data[[i]]$showlegend <- FALSE
-          #     }
-          #   }
-          # }
-
-          for (i in seq_along(ggpltly$x$data)) {
-            if (length(ggpltly$x$data[[i]]$name)>0) {
-              if(ggpltly$x$data[[i]]$name =="NA" |
-                 ggpltly$x$data[[i]]$name =="") {
-                ggpltly$x$data[[i]]$showlegend <- FALSE
-              }
-              # https://stackoverflow.com/questions/59613787/grouping-elements-in-legend-fails-with-ggplotly
-              ggpltly$x$data[[i]]$legendgroup <- grep(trait,trait_order)+1
-            }
-          }
-
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          # rm hover for annotation
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          if (typeof(tree_plot_data[[trait]])!='character') {
-            ggpltly$x$data[[2]]$hoverinfo <- 'skip'
+            fill_scale <- ggplot2::scale_fill_manual(
+              values = stats::setNames(vals_for_fill, category),
+              breaks = category, na.value = 'white', name = trait
+            )
           } else {
-            data_len <- length(ggpltly$x$data)
-            ggpltly$x$data[[data_len]]$hoverinfo <- 'skip'
+            pal_index <- if (show_legend) i else 1
+            pal_index <- min(pal_index, length(heatmap_pals))
+            spal <- if (heatmap_pals[pal_index] == 'bilbao') -1 else 1
+            fill_scale <- scico::scale_fill_scico(
+              palette = heatmap_pals[pal_index], begin = begin_pal, end = end_pal,
+              na.value = 'white', direction = unname(dir_pal[trait]) * spal,
+              name = trait
+            )
           }
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          # change size and location of continuous legend
-          # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          if (show_legend) {
-            if (typeof(tree_plot_data[[trait]])!='character') {
-
-              # legend size
-              scale_len_tree <- nrow(tree_plot_data)
-              # print(scale_len_tree)
-              # add_scale <- 0.1/((scale_len_tree/500)*10)
-              len_div <- ceiling((scale_len_tree/500)*10)+1
-              # print(len_div)
-              # if (scale_len_tree > 100) {
-              #   scale_len_tree <- (scale_len_tree/10000)*(-1)
-              # } else {
-              #   scale_len_tree <- (scale_len_tree/1000)*1
-              # }
-              # print(scale_len_tree)
-              ggpltly[[1]]$data[[3]]$marker$colorbar$len <- ggpltly[[1]]$data[[3]]$marker$colorbar$len/len_div
-              # ggpltly[[1]]$data[[3]]$marker$colorbar$len <- 0.1 + add_scale #+ scale_len_tree ??
-
-              # position
-              top_legd <- 0.9
-              legd_row_gap <- ifelse(plotHeight <= 1000, 0.035,
-                                      ifelse(plotHeight <= 2000, 0.025, 0.018))
-              discrete_legend_offset <- max(num_discrete*.08,
-                                            discrete_legend_rows*legd_row_gap)
-              continuous_legend_gap <- max(0.08,
-                                           ggpltly$x$data[[3]]$marker$colorbar$len + 0.04)
-              if (legend_continuous==0) {
-                ggpltly[[1]]$data[[3]]$marker$colorbar$y <- top_legd - discrete_legend_offset
-                #(top_legd/4)*num_continuous #+
-                #  ggpltly$x$data[[3]]$marker$colorbar$len/2
-              } else {
-                ggpltly[[1]]$data[[3]]$marker$colorbar$y <- top_legd - discrete_legend_offset -
-                  #(top_legd/4)*num_continuous -
-                  legend_continuous*continuous_legend_gap
-              }
-              # ggpltly[[1]]$data[[3]]$marker$colorbar$y   <- 1-pos_legd-.05
-              # # ggpltly[[1]]$data[[3]]$marker$colorbar$y   <- 1-((indx)*.15)
-              # pos_legd <- pos_legd + .12
-              legend_continuous <- legend_continuous + 1
-            }
+          legend_guide <- if (discrete) {
+            ggplot2::guide_legend(ncol = 1, byrow = TRUE, title.position = 'top')
+          } else {
+            ggplot2::guide_colorbar(
+              direction = 'vertical',
+              title.position = 'top',
+              barwidth = grid::unit(0.45, 'cm'),
+              barheight = grid::unit(2.5, 'cm')
+            )
           }
-          # assign to gp_# variable
-          assign(paste0('gp_',grep(trait,names(trait_order))+1),ggpltly)
-        } # loop: traits
-        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        # get all plots and subplot - calc widths needed
-        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        all_plots <- mget(ls(pattern = "gp_"))
-        num_hmap   <- length(trait_vals)
-        main_width <- 1-num_hmap/10
-        remaining_width <- 1-main_width
-        width_step <- remaining_width/num_hmap
-        other_widths <- rep(width_step,num_hmap)
-        # fix last width of heatmap as it's always bigger for some reason
-        if (num_hmap!=1) {
-          other_widths[num_hmap] <- other_widths[num_hmap]*.8
+
+          hm_data$tooltip_text <- paste0(
+            trait, ': ', hm_data[[trait]], '<br>Species: ', hm_data$label
+          )
+          hm_plot <- ggplot2::ggplot(
+            hm_data,
+            ggplot2::aes(x = 1, y = y, fill = .data[[trait]],
+                         tooltip = tooltip_text, data_id = as.character(node))
+          ) +
+            ggiraph::geom_tile_interactive(width = 0.9, height = 1) +
+            fill_scale +
+            ggplot2::guides(
+              fill = if (show_legend) legend_guide else 'none'
+            ) +
+            ggplot2::scale_x_continuous(
+              breaks = 1, labels = trait, limits = c(0.5, 1.5),
+              position = 'top', expand = c(0, 0)
+            ) +
+            ggplot2::scale_y_continuous(limits = y_limits, expand = c(0, 0)) +
+            ggplot2::coord_cartesian(ylim = y_limits, expand = FALSE) +
+            ggplot2::theme_minimal() +
+            ggplot2::theme(
+              axis.title = ggplot2::element_blank(),
+              axis.text.x = ggplot2::element_text(
+                size = 11, angle = 0, vjust = 0,
+                margin = ggplot2::margin(b = 0)
+              ),
+              axis.text.y = ggplot2::element_blank(),
+              axis.ticks = ggplot2::element_blank(),
+              panel.grid = ggplot2::element_blank(),
+              plot.margin = ggplot2::margin(12, 2, 12, 2),
+              legend.position = if (show_legend) 'right' else 'none',
+              legend.direction = 'vertical',
+              legend.title = ggplot2::element_text(size = 10, hjust = 0),
+              legend.text = ggplot2::element_text(size = 9),
+              legend.key.width = grid::unit(0.35, 'cm'),
+              legend.key.height = grid::unit(0.22, 'cm'),
+              legend.spacing.x = grid::unit(0.05, 'cm'),
+              legend.margin = ggplot2::margin(0),
+              legend.box.margin = ggplot2::margin(0)
+            )
+          if (nrow(target_traits) == 1) {
+            hm_plot <- hm_plot + ggplot2::annotate(
+              'rect', xmin = 0.5, xmax = 1.5,
+              ymin = target_traits$y - 0.5, ymax = target_traits$y + 0.5,
+              colour = mid_fuchsia, fill = NA, linewidth = 0.5
+            )
+          }
+          plots[[length(plots) + 1L]] <- hm_plot
         }
-        map_widths <- c(main_width,other_widths)
-        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        # subplot
-        # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        combined_plot <- plotly::subplot(all_plots,
-                                         nrows = 1,
-                                         widths = map_widths,
-                                         shareY = T,
-                                         titleX = T,
-                                         which_layout = 2)  |>
-          plotly::layout(legend=list(title=list(text='Legend')#,
-                                     # # add space between legends for diff plots
-                                     # tracegroupgap = 50
-          )) |>
-          plotly::config(displaylogo=F,
-                         scrollZoom=T,
-                         displayModeBar = TRUE,
-                         modeBarButtonsToRemove = c(
-                           "sendDataToCloud",
-                           "autoScale2d",
-                           #"resetScale2d",
-                           "toggleSpikelines",
-                           "hoverClosestCartesian",
-                           "hoverCompareCartesian",
-                           #"zoom2d",
-                           #"pan2d",
-                           "select2d",
-                           "lasso2d"#,
-                           #"zoomIn2d",
-                           #"zoomOut2d"
-                         ),
-                         toImageButtonOptions= list(
-                           filename = save_png,
-                           format = 'png',
-                           scale = 4
-                         ))
-      } else {
-        combined_plot <- gp_1 |> # gp_1 is the tree
-          plotly::config(displaylogo=F,
-                         scrollZoom=T,
-                         displayModeBar = TRUE,
-                         modeBarButtonsToRemove = c(
-                           "sendDataToCloud",
-                           "autoScale2d",
-                           #"resetScale2d",
-                           "toggleSpikelines",
-                           "hoverClosestCartesian",
-                           "hoverCompareCartesian",
-                           #"zoom2d",
-                           #"pan2d",
-                           "select2d",
-                           "lasso2d"#,
-                           #"zoomIn2d",
-                           #"zoomOut2d"
-                         ),
-                         toImageButtonOptions= list(
-                           filename = save_png,
-                           format = 'png',
-                           scale = 4
-                         ))
       }
-    } else {
-      combined_plot <- gp_1 |> # gp_1 is the tree
-        plotly::config(displaylogo=F,
-                       scrollZoom=T,
-                       displayModeBar = TRUE,
-                       modeBarButtonsToRemove = c(
-                         "sendDataToCloud",
-                         "autoScale2d",
-                         #"resetScale2d",
-                         "toggleSpikelines",
-                         "hoverClosestCartesian",
-                         "hoverCompareCartesian",
-                         #"zoom2d",
-                         #"pan2d",
-                         "select2d",
-                         "lasso2d"#,
-                         #"zoomIn2d",
-                         #"zoomOut2d"
-                       ),
-                       toImageButtonOptions= list(
-                         filename = save_png,
-                         format = 'png',
-                         scale = 4
-                       ))
-    }
-    # rm(list = ls(pattern = "gp_"))
-    combined_plot$x$source <- "ggtree" # to fix click event for subplot
-    combined_plot |> plotly::layout(dragmode='pan')
+      plots
+    }, error = function(error) {
+      shiny::showNotification(
+        paste('Heatmap could not be drawn:', conditionMessage(error)),
+        duration = 30, closeButton = TRUE, type = 'error'
+      )
+      list()
+    })
+    c(list(tree_plot), heatmap_plots)
+  })
 
-  }) # end ggtree plot
+  phylogeny_plots <- shiny::reactive({
+    plots <- phylogeny_ggplots()
+    spacing <- input$tree_spacing
+    if (is.null(spacing) || is.na(spacing)) spacing <- 1
+    spacing <- max(0.5, spacing)
+    n_heatmaps <- max(0L, length(plots) - 1L)
+    heatmap_fraction <- 0.14
+    panel_fractions <- c(1 - n_heatmaps * heatmap_fraction,
+                         rep(heatmap_fraction, n_heatmaps))
+    container_width <- session$clientData$output_ggtree_plot_width
+    if (length(container_width) != 1L || !is.finite(container_width) || container_width <= 0) {
+      container_width <- 1200
+    }
+    plot_height <- round(vals$plotHeight * spacing)
+    combined_plot <- patchwork::wrap_plots(
+      plots, nrow = 1, widths = panel_fractions
+    ) + patchwork::plot_layout(guides = 'collect')
+    combined_plot <- combined_plot & ggplot2::theme(
+      legend.position = 'right',
+      legend.justification = c(1, 1),
+      legend.box = 'vertical',
+      legend.box.just = 'left',
+      legend.text = ggplot2::element_text(size = 9)
+    )
+    ggiraph::girafe(
+      ggobj = combined_plot,
+      width_svg = max(1, container_width / 96),
+      height_svg = max(1, plot_height / 96),
+      options = list(
+        ggiraph::opts_tooltip(opacity = 0.95),
+        ggiraph::opts_hover(css = 'stroke-width:2px;'),
+        ggiraph::opts_zoom(max = 5, default_on = FALSE),
+        ggiraph::opts_toolbar(
+          saveaspng = FALSE, hidden = c('saveaspng', 'zoom_rect')
+        ),
+        ggiraph::opts_selection(type = 'single', only_shiny = TRUE,
+                                css = 'stroke:#142C3F;stroke-width:2px;')
+      )
+    )
+  })
+
+  output$ggtree_panel_1 <- ggiraph::renderGirafe({
+    input$tree_spacing
+    phylogeny_plots()
+  })
 
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   ## Map ----
@@ -2212,7 +1889,7 @@ app_server <- function(input, output, session) {
             hideClasses = c('leaflet-control-zoom',
                             'leaflet-control-easyPrint',
                             'easy-button-button'),
-            filename = paste0("Species_Occurrence_Map_",
+            filename = paste0("Species_occurrence_map_",
                               gsub(" ","_",species_map1),
                               "_and_",
                               gsub(" ","_",species_map2))))
@@ -2360,7 +2037,7 @@ app_server <- function(input, output, session) {
               hideClasses = c('leaflet-control-zoom',
                               'leaflet-control-easyPrint',
                               'easy-button-button'),
-              filename = paste0("Species_SDM_MaxEnt_Map_",
+              filename = paste0("SDM_MaxEnt_map_",
                                 gsub(" ","_",model_species)
               )))
 
@@ -2463,7 +2140,7 @@ app_server <- function(input, output, session) {
               hideClasses = c('leaflet-control-zoom',
                               'leaflet-control-easyPrint',
                               'easy-button-button'),
-              filename = paste0("Species_SDM_CLIMATCH_Map_",
+              filename = paste0("SDM_CLIMATCH_map_",
                                 gsub(" ","_",model_species)
               )))
 
@@ -2512,7 +2189,7 @@ app_server <- function(input, output, session) {
                         exportOptions = list(
                           modifier = list(page = 'all')
                         ),
-                        filename = paste0("PhyloControl_test_list_",
+                        filename = paste0("PhyloControl_distances_target_",
                                           gsub(' ','_',vals$targetSpecies),
                                           "_", Sys.Date()),
                         title = NULL
@@ -2570,8 +2247,9 @@ app_server <- function(input, output, session) {
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   output$exportData <- downloadHandler(
     filename = function() {
-      paste("Target_",gsub(' ','_',tolower(vals$targetSpecies)),
-            "_traitData_", Sys.Date(), ".csv", sep="")
+      study_group <- names(species_vec)[as.numeric(input$species)]
+      paste0(gsub(' ', '_', study_group),
+             '_trait_data_', Sys.Date(), '.csv')
     },
     content = function(file) {
       prepCSV(traitData(),vals$list_nodes,file)
@@ -2583,14 +2261,64 @@ app_server <- function(input, output, session) {
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   output$exportTree <- downloadHandler(
     filename = function() {
-      paste(names(species_vec)[as.numeric(input$species)],
-            "_target_",gsub(' ','_',tolower(vals$targetSpecies)),
-            "_phylogeny_", Sys.Date(),
-            ".tre",
-            sep="")
+      study_group <- names(species_vec)[as.numeric(input$species)]
+      paste0(gsub(' ', '_', study_group),
+             '_phylogeny_', Sys.Date(), '.tre')
     },
     content = function(file) {
       ape::write.tree(vals$mytree,file=file)
+    }
+  )
+
+  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  ## For exporting the displayed phylogeny and heatmaps as a PNG ----
+  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  output$exportPhylogenyImage <- downloadHandler(
+    filename = function() {
+      study_group <- names(species_vec)[as.numeric(input$species)]
+      study_group <- gsub(' ', '_', study_group)
+      target_parts <- strsplit(
+        trimws(gsub('_', ' ', vals$targetSpecies)), '\\s+'
+      )[[1]]
+      genus <- target_parts[1]
+      species <- if (length(target_parts) > 1L) {
+        paste(target_parts[-1], collapse = '_')
+      } else {
+        genus
+      }
+      paste0(study_group, '_phylogeny_target_', genus, '_', species, '_',
+             Sys.Date(), '.png')
+    },
+    content = function(file) {
+      plots <- phylogeny_ggplots()
+      n_heatmaps <- max(0L, length(plots) - 1L)
+      heatmap_fraction <- 0.14
+      panel_fractions <- c(1 - n_heatmaps * heatmap_fraction,
+                           rep(heatmap_fraction, n_heatmaps))
+      container_width <- session$clientData$output_ggtree_plot_width
+      if (length(container_width) != 1L || !is.finite(container_width) || container_width <= 0) {
+        container_width <- 1200
+      }
+      spacing <- input$tree_spacing
+      if (is.null(spacing) || is.na(spacing)) spacing <- 1
+      spacing <- max(0.5, spacing)
+      image_scale <- 2
+      image_width <- round(container_width * image_scale)
+      image_height <- round(vals$plotHeight * spacing * image_scale)
+
+      grDevices::png(file, width = image_width, height = image_height, res = 144)
+      on.exit(grDevices::dev.off(), add = TRUE)
+      combined_plot <- patchwork::wrap_plots(
+        plots, nrow = 1, widths = panel_fractions
+      ) + patchwork::plot_layout(guides = 'collect')
+      combined_plot <- combined_plot & ggplot2::theme(
+        legend.position = 'right',
+        legend.justification = c(1, 1),
+        legend.box = 'vertical',
+        legend.box.just = 'left',
+        legend.text = ggplot2::element_text(size = 9)
+      )
+      print(combined_plot)
     }
   )
 

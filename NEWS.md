@@ -1,3 +1,6 @@
+# phylocontrol.viz 1.1.0
+* Updated the interactive phylogeny display and heatmap export.
+
 # phylocontrol.viz 1.0.0
 * First version is out.
 
