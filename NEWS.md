@@ -9,3 +9,6 @@
 
 # phylocontrol.viz 1.0.2
 * Export resolution fixes, cleaning up code.
+
+# phylocontrol.viz 1.1.0
+* Replace unsupported dependencies
